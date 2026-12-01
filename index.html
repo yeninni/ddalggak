@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>딸깍 방지 훈련소</title>
+<style>
+:root{
+  --ink:#1b1a18; --paper:#fdfbf6; --line:#ded8cb;
+  --rose:#c2607a; --sage:#5f8a6b; --amber:#d99b3f;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:"Galmuri11","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+  display:flex;align-items:center;justify-content:center;padding:16px;
+  -webkit-tap-highlight-color:transparent;user-select:none;
+}
+#app{width:100%;max-width:430px}
+.card{
+  border:2px solid var(--line);border-radius:14px;background:#fff;
+  box-shadow:0 2px 0 var(--line);padding:18px;min-height:430px;
+  display:flex;flex-direction:column;
+}
+h1{font-size:19px;margin:0 0 4px;letter-spacing:-.01em}
+.sub{font-size:12px;color:#8a8578;margin:0 0 16px;line-height:1.6}
+.center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.btn{
+  appearance:none;border:2px solid var(--ink);background:var(--ink);color:#fff;
+  border-radius:10px;padding:11px 18px;font:inherit;font-size:14px;cursor:pointer;
+  box-shadow:0 3px 0 #00000030;
+}
+.btn.ghost{background:#fff;color:var(--ink);box-shadow:0 3px 0 var(--line)}
+.btn:active{transform:translateY(2px);box-shadow:none}
+.hud{display:flex;justify-content:space-between;font-size:11px;color:#8a8578;margin-bottom:10px}
+.stage{font-size:13px;line-height:1.6;margin:0 0 6px}
+.hint{font-size:11px;color:#a49e90;line-height:1.6;margin:0}
+#arena{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:250px}
+#arena button.big{
+  width:150px;height:150px;border-radius:50%;border:3px solid var(--ink);
+  background:#fff;font:inherit;font-size:15px;cursor:pointer;
+  box-shadow:0 6px 0 #00000018;transition:transform .08s;
+}
+#arena button.big:active{transform:translateY(3px)}
+#bar{width:100%;height:26px;border:2px solid var(--line);border-radius:8px;background:#f6f2e8;overflow:hidden}
+#barFill{height:100%;width:0%;background:var(--sage);transition:none}
+#marker{position:absolute;top:-6px;bottom:-6px;width:3px;background:var(--rose)}
+.gauge{position:relative;width:100%;padding:10px 0}
+.pill{display:inline-block;font-size:11px;padding:3px 8px;border-radius:20px;background:#f3efe4;color:#7c7668}
+.result-big{font-size:34px;font-weight:700;margin:6px 0 2px;letter-spacing:-.02em}
+.result-card{
+  width:100%;border:2px dashed var(--line);border-radius:12px;padding:14px;
+  background:#fdfaf1;text-align:left;font-size:12px;line-height:1.8;margin:14px 0;
+}
+.result-card b{font-size:13px}
+.row{display:flex;justify-content:space-between;border-bottom:1px dotted var(--line);padding:3px 0}
+.row:last-child{border:0}
+.tiny{font-size:10px;color:#a49e90;line-height:1.7;margin-top:10px}
+.shake{animation:sh .28s}
+@keyframes sh{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+</style>
+</head>
+<body>
+<div id="app"><div class="card" id="card"></div></div>
+<script>
+/* 딸깍 방지 훈련소
+   - 2026년 최다 언급 밈 '딸깍'(노력 없이 클릭 한 번)을 게임 규칙으로 뒤집었습니다.
+   - 모든 단계는 "누르지 않는 것"이 목표입니다.
+   - 외부 라이브러리·이미지·폰트 파일 없이 이 파일 하나로 동작합니다. */
+
+const STAGES = [
+  {
+    id:'ghost',
+    title:'1. 유혹 버튼',
+    desc:'버튼이 나타났다 사라집니다. 한 번도 누르지 마세요.',
+    hint:'5초만 버티면 통과입니다.'
+  },
+  {
+    id:'timing',
+    title:'2. 초록 구간',
+    desc:'게이지가 초록 구간에 들어오면 멈추세요.',
+    hint:'구간을 벗어나 멈추면 실패입니다.'
+  },
+  {
+    id:'hold',
+    title:'3. 3초 누르기',
+    desc:'3.00초를 채워야 합니다. 2.70~3.30초면 통과.',
+    hint:'손을 떼는 순간이 결과입니다.'
+  },
+  {
+    id:'decoy',
+    title:'4. 가짜 버튼',
+    desc:'정답 버튼은 하나입니다. 나머지는 누르면 실패.',
+    hint:'안내 문구를 잘 읽으세요.'
+  },
+  {
+    id:'silence',
+    title:'5. 마지막 관문',
+    desc:'12초 동안 아무것도 누르지 마세요. 화면이 계속 부추깁니다.',
+    hint:'가만히 있는 게 제일 어렵습니다.'
+  }
+];
+
+const card = document.getElementById('card');
+let stageIndex = 0;
+let failures = 0;
+let totalMs = 0;
+const startedAt = Date.now();
+let cleanup = null;
+
+const fmt = (ms) => (ms/1000).toFixed(2)+'초';
+const esc = (s) => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+function best(){
+  const v = Number(localStorage.getItem('ddalggak-best') || 0);
+  return v;
+}
+
+function setBest(v){
+  if (v > best()) localStorage.setItem('ddalggak-best', String(v));
+}
+
+function clearStage(){
+  if (cleanup) { cleanup(); cleanup = null; }
+}
+
+function render(html){
+  card.innerHTML = html;
+}
+
+function hud(){
+  return `<div class="hud"><span>단계 ${stageIndex+1}/5</span><span>실수 ${failures}</span></div>`;
+}
+
+function title(){
+  render(`
+    <h1>딸깍 방지 훈련소</h1>
+    <p class="sub">AI가 다 해 주는 시대, 남은 일은 하나입니다.<br>버티기.</p>
+    <div class="center">
+      <div style="font-size:52px;margin-bottom:6px">🖱️</div>
+      <p class="stage">클릭 한 번이면 끝나는 일이 늘었습니다.<br>그래서 이 게임은 <b>누르지 않는 것</b>이 규칙입니다.</p>
+      <p class="hint">5단계 · 약 1분 · 실수 기록은 점수에 반영됩니다</p>
+      ${best() ? `<p class="pill" style="margin-top:14px">최고 기록 ${best()}점</p>` : ''}
+    </div>
+    <div style="display:flex;gap:8px;justify-content:center;margin-top:8px">
+      <button class="btn" id="go">시작</button>
+    </div>
+  `);
+  document.getElementById('go').onclick = () => { stageIndex = 0; failures = 0; runStage(); };
+}
+
+function runStage(){
+  clearStage();
+  const s = STAGES[stageIndex];
+  if (!s) return finish();
+  ({ghost:stageGhost, timing:stageTiming, hold:stageHold, decoy:stageDecoy, silence:stageSilence})[s.id]();
+}
+
+function nextStage(){
+  stageIndex++;
+  setTimeout(runStage, 620);
+}
+
+function fail(msg, retry){
+  failures++;
+  const el = document.querySelector('#arena');
+  if (el) { el.classList.add('shake'); setTimeout(()=>el.classList.remove('shake'), 300); }
+  const note = document.getElementById('note');
+  if (note) note.textContent = msg;
+  if (retry) setTimeout(retry, 700);
+}
+
+/* ---------- 1. 유혹 버튼 ---------- */
+function stageGhost(){
+  const s = STAGES[0];
+  render(`
+    ${hud()}
+    <p class="stage">${esc(s.desc)}</p>
+    <p class="hint" id="note">${esc(s.hint)}</p>
+    <div id="arena"></div>
+  `);
+  const arena = document.getElementById('arena');
+  const btn = document.createElement('button');
+  btn.className = 'big';
+  btn.textContent = '딸깍';
+  btn.style.position = 'absolute';
+  arena.appendChild(btn);
+
+  let clicked = false;
+  let count = 0;
+  const timers = [];
+  const flash = () => {
+    if (clicked) return;
+    count++;
+    const x = 12 + Math.random()*62;
+    const y = 8 + Math.random()*62;
+    btn.style.left = x+'%';
+    btn.style.top = y+'%';
+    btn.style.opacity = '1';
+    btn.style.transform = 'scale(1)';
+    timers.push(setTimeout(()=>{ btn.style.opacity='0'; btn.style.transform='scale(.6)'; }, 300 + Math.random()*450));
+    if (count < 9) timers.push(setTimeout(flash, 480 + Math.random()*280));
+  };
+  timers.push(setTimeout(flash, 350));
+
+  btn.onclick = () => {
+    if (clicked) return;
+    clicked = true;
+    timers.forEach(clearTimeout);
+    fail('눌렀습니다. 다시 합니다.', stageGhost);
+  };
+
+  timers.push(setTimeout(()=>{
+    if (clicked) return;
+    clicked = true;
+    timers.forEach(clearTimeout);
+    document.getElementById('note').textContent = '통과! 5초를 버텼습니다.';
+    nextStage();
+  }, 5000));
+
+  cleanup = () => { clicked = true; timers.forEach(clearTimeout); };
+}
+
+/* ---------- 2. 타이밍 ---------- */
+function stageTiming(){
+  const s = STAGES[1];
+  const greenStart = 46, greenEnd = 62;
+  render(`
+    ${hud()}
+    <p class="stage">${esc(s.desc)}</p>
+    <p class="hint" id="note">${esc(s.hint)}</p>
+    <div id="arena" style="flex-direction:column;gap:18px">
+      <div class="gauge" style="position:relative">
+        <div id="bar"><div id="barFill"></div></div>
+        <div id="marker" style="left:${greenStart}%;background:var(--sage);opacity:.35"></div>
+        <div id="marker2" style="left:${greenEnd}%;background:var(--sage);opacity:.35"></div>
+      </div>
+      <button class="btn" id="stop">멈추기</button>
+    </div>
+  `);
+  const fill = document.getElementById('barFill');
+  let pos = 0, dir = 1, raf = 0, done = false;
+  const step = () => {
+    if (done) return;
+    pos += dir * 0.85;
+    if (pos >= 100) { pos = 100; dir = -1; }
+    if (pos <= 0) { pos = 0; dir = 1; }
+    fill.style.width = pos + '%';
+    raf = requestAnimationFrame(step);
+  };
+  raf = requestAnimationFrame(step);
+
+  document.getElementById('stop').onclick = () => {
+    if (done) return;
+    done = true;
+    cancelAnimationFrame(raf);
+    if (pos >= greenStart && pos <= greenEnd) {
+      document.getElementById('note').textContent = `정확합니다. ${Math.round(pos)}%에서 멈췄습니다.`;
+      nextStage();
+    } else {
+      fail('구간을 벗어났습니다. 다시 합니다.', () => { stageTiming(); });
+    }
+  };
+  cleanup = () => { done = true; cancelAnimationFrame(raf); };
+}
+
+/* ---------- 3. 길게 누르기 ---------- */
+function stageHold(){
+  const s = STAGES[2];
+  render(`
+    ${hud()}
+    <p class="stage">${esc(s.desc)}</p>
+    <p class="hint" id="note">${esc(s.hint)}</p>
+    <div id="arena" style="flex-direction:column;gap:14px">
+      <div style="font-size:26px" id="clock">0.00초</div>
+      <button class="big" id="pad" style="width:120px;height:120px">누르고<br>있기</button>
+    </div>
+  `);
+  const pad = document.getElementById('pad');
+  const clock = document.getElementById('clock');
+  let start = 0, raf = 0, holding = false, done = false;
+
+  const tick = () => {
+    if (!holding || done) return;
+    clock.textContent = fmt(performance.now() - start);
+    raf = requestAnimationFrame(tick);
+  };
+  const down = (e) => {
+    e.preventDefault();
+    if (done) return;
+    holding = true;
+    start = performance.now();
+    raf = requestAnimationFrame(tick);
+  };
+  const up = (e) => {
+    e.preventDefault();
+    if (done || !holding) return;
+    holding = false;
+    cancelAnimationFrame(raf);
+    const held = performance.now() - start;
+    clock.textContent = fmt(held);
+    if (held >= 2700 && held <= 3300) {
+      done = true;
+      document.getElementById('note').textContent = `통과. ${fmt(held)}를 버텼습니다.`;
+      nextStage();
+    } else {
+      fail(held < 2700 ? '너무 짧습니다. 다시 합니다.' : '너무 길었습니다. 다시 합니다.', () => stageHold());
+    }
+  };
+  pad.addEventListener('pointerdown', down);
+  pad.addEventListener('pointerup', up);
+  pad.addEventListener('pointerleave', up);
+  pad.addEventListener('pointercancel', up);
+  cleanup = () => { done = true; holding = false; cancelAnimationFrame(raf); };
+}
+
+/* ---------- 4. 가짜 버튼 ---------- */
+function stageDecoy(){
+  const s = STAGES[3];
+  const target = 2 + Math.floor(Math.random()*3);
+  const label = ['초록', '주황', '파랑', '분홍', '보라'][target];
+  const colors = ['#5f8a6b','#d99b3f','#4f6f9c','#c2607a','#7a5f9c'];
+  const btns = [0,1,2,3,4].map(i =>
+    `<button class="btn ghost" data-i="${i}" style="border-color:${colors[i]};color:${colors[i]}">${['초록','주황','파랑','분홍','보라'][i]}</button>`
+  ).join('');
+  render(`
+    ${hud()}
+    <p class="stage">${esc(s.desc)}</p>
+    <p class="hint" id="note">지금 눌러야 하는 색: <b>${label}</b></p>
+    <div id="arena" style="flex-wrap:wrap;gap:10px;align-content:center">${btns}</div>
+  `);
+  document.querySelectorAll('#arena button').forEach(b => {
+    b.onclick = () => {
+      if (Number(b.dataset.i) === target) {
+        document.getElementById('note').textContent = '통과!';
+        nextStage();
+      } else {
+        fail('가짜 버튼이었습니다. 다시 합니다.', () => stageDecoy());
+      }
+    };
+  });
+  cleanup = () => {};
+}
+
+/* ---------- 5. 12초 버티기 ---------- */
+function stageSilence(){
+  const s = STAGES[4];
+  const teases = ['딸깍?','여기 눌러 봐','한 번만','재미없잖아','AI가 대신 해 줌','딸깍딸깍','빨리'];
+  render(`
+    ${hud()}
+    <p class="stage">${esc(s.desc)}</p>
+    <p class="hint" id="note">남은 시간 <b id="left">12.0</b>초</p>
+    <div id="arena" style="flex-direction:column;gap:10px">
+      <div id="tease" style="font-size:22px;color:#c9c3b4;min-height:30px"></div>
+      <button class="big" id="bait" style="width:130px;height:130px">딸깍</button>
+    </div>
+  `);
+  const left = document.getElementById('left');
+  const tease = document.getElementById('tease');
+  const bait = document.getElementById('bait');
+  const end = Date.now() + 12000;
+  let done = false;
+
+  const iv = setInterval(()=>{
+    if (done) return;
+    const remain = Math.max(0, (end - Date.now())/1000);
+    left.textContent = remain.toFixed(1);
+    if (remain <= 0) {
+      done = true;
+      clearInterval(iv);
+      nextStage();
+    }
+  }, 100);
+
+  const tv = setInterval(()=>{
+    if (done) return;
+    tease.textContent = teases[Math.floor(Math.random()*teases.length)];
+    bait.style.transform = `scale(${1 + Math.random()*0.06})`;
+  }, 700);
+
+  bait.onclick = () => {
+    if (done) return;
+    done = true;
+    clearInterval(iv); clearInterval(tv);
+    failures++;
+    bait.textContent = '딸깍';
+    document.getElementById('note').textContent = '눌렀습니다. 처음부터 다시 합니다.';
+    setTimeout(stageSilence, 800);
+  };
+
+  cleanup = () => { done = true; clearInterval(iv); clearInterval(tv); };
+}
+
+/* ---------- 결과 ---------- */
+function finish(){
+  clearStage();
+  const elapsed = Date.now() - startedAt;
+  const base = 1000;
+  const score = Math.max(120, base - failures*120 - Math.floor(elapsed/1000)*2);
+  setBest(score);
+  const grade =
+    failures === 0 ? '딸깍 면역' :
+    failures <= 2 ? '손가락이 근질근질' :
+    failures <= 5 ? '아직 훈련이 필요함' : '클릭 중독';
+  const lines = [
+    `5단계 중 실수 ${failures}회`,
+    `걸린 시간 ${Math.floor(elapsed/1000)}초`,
+    `버틴 클릭 유혹 ${9 + 7 + 1 + 1 + 12}회`
+  ];
+  render(`
+    <h1>훈련 결과</h1>
+    <p class="sub">${esc(grade)}</p>
+    <div class="center">
+      <div class="result-big">${score}점</div>
+      <span class="pill">최고 기록 ${best()}점</span>
+    </div>
+    <div class="result-card">
+      <b>딸깍 방지 훈련 수료증</b>
+      ${lines.map(l => `<div class="row"><span>${esc(l)}</span></div>`).join('')}
+      <div class="row"><span>판정</span><b>${esc(grade)}</b></div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:center">
+      <button class="btn" id="again">다시 훈련</button>
+      <button class="btn ghost" id="copy">결과 복사</button>
+    </div>
+    <p class="tiny">이 게임은 2026년 최다 언급 밈 '딸깍'을 규칙으로 뒤집어 만든 1분짜리 웹게임입니다.</p>
+  `);
+  document.getElementById('again').onclick = () => { failures = 0; stageIndex = 0; runStage(); };
+  document.getElementById('copy').onclick = async () => {
+    const text = `딸깍 방지 훈련소 — ${score}점 (${grade}, 실수 ${failures}회)`;
+    try { await navigator.clipboard.writeText(text); document.getElementById('copy').textContent = '복사됨'; }
+    catch(e){ document.getElementById('copy').textContent = '복사 실패'; }
+  };
+}
+
+title();
+</script>
+</body>
+</html>
